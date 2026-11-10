@@ -1,0 +1,13 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime & cache
+data/
+cache/
+*.db
+*.sqlite3
+.env
+.DS_Store
+Thumbs.db

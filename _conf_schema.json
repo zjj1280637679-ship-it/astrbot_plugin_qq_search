@@ -1,0 +1,83 @@
+{
+  "admins_id": {
+    "title": "拥有跨群查询与全局检索权限的管理员 QQ 列表",
+    "description": "拥有跨群查询与全局检索权限的管理员 QQ 列表",
+    "type": "list",
+    "default": [
+      "2973338092"
+    ],
+    "hint": "管理员QQ号列表，具备跨群与私聊检索所有群聊历史记录的全局权限"
+  },
+  "default_count": {
+    "title": "默认检索条数",
+    "description": "默认检索条数",
+    "type": "int",
+    "default": 50,
+    "hint": "单次无关键词时默认返回的近期上下文条数 (推荐 20~100)",
+    "minimum": 1,
+    "maximum": 100
+  },
+  "max_context_expand": {
+    "title": "上下文透镜单向最大展开数",
+    "description": "上下文透镜单向最大展开数",
+    "type": "int",
+    "default": 10,
+    "hint": "使用 open_qq_context 透镜展开某条消息前后上下文时的单向最大条数 (1~20)",
+    "minimum": 1,
+    "maximum": 20
+  },
+  "max_search_depth": {
+    "title": "有关键词时最大向上追溯深度",
+    "description": "有关键词时最大向上追溯深度",
+    "type": "int",
+    "default": 500,
+    "hint": "当指定关键词检索时，向上翻页拉取历史记录的最大消息条数 (50~2000)",
+    "minimum": 50,
+    "maximum": 2000
+  },
+  "max_find_images_limit": {
+    "title": "单次搜图最大回显限制",
+    "description": "单次搜图最大回显限制",
+    "type": "int",
+    "default": 5,
+    "minimum": 1,
+    "maximum": 10,
+    "hint": "AI 调用 find_qq_images 时允许回显和推入图片池的最大图片张数"
+  },
+  "auto_sync_minimal_draw": {
+    "title": "自动同步至 minimal_draw 图片池",
+    "description": "自动同步至 minimal_draw 图片池",
+    "type": "bool",
+    "default": true,
+    "hint": "搜出的图片是否自动持久化并注册至 minimal_draw 会话图片池供生图改图使用"
+  },
+  "enable_command": {
+    "title": "启用 /qq_search 聊天指令",
+    "description": "启用 /qq_search 聊天指令",
+    "type": "bool",
+    "default": true,
+    "hint": "是否在聊天窗口中响应 /qq_search 前缀指令"
+  },
+  "enable_llm_tool": {
+    "title": "启用 LLM 历史检索工具",
+    "description": "启用 LLM 历史检索工具",
+    "type": "bool",
+    "default": true,
+    "hint": "是否向大模型注册 search_qq_history 和 open_qq_context 函数调用工具"
+  },
+  "napcat_http_url": {
+    "title": "NapCat HTTP 服务地址 (CLI/备用)",
+    "description": "NapCat HTTP 服务地址 (CLI/备用)",
+    "type": "string",
+    "default": "http://127.0.0.1:6099",
+    "hint": "独立终端 CLI 或 HTTP 回退调用使用的 NapCat OneBot 11 HTTP 监听地址"
+  },
+  "napcat_http_token": {
+    "title": "NapCat HTTP Token",
+    "description": "NapCat HTTP Token",
+    "type": "string",
+    "default": "",
+    "hint": "NapCat HTTP 接口鉴权密钥（未配置密钥则留空）",
+    "secret": true
+  }
+}
