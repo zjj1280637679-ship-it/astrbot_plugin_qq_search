@@ -13,7 +13,7 @@ help: >-
   3. AI 调用 find_qq_images 以文找图，提取历史图片并可自动同步至 minimal_draw 图片池 (#IMG_n)；
   4. 聊天指令：/qq_search [-k 关键词] [-n 数量] [-C 上下文扩展数] [-u 用户QQ] [--seq 起始SEQ] [--group 群号] [-i 仅搜图片]；
   5. 独立终端调试工具：python cli.py --keyword 检索词 [-i/--images]。
-version: "1.1.0"
+version: "1.2.0"
 author: "zjj1280637679-ship-it"
 repo: "https://github.com/zjj1280637679-ship-it/astrbot_plugin_qq_search"
 social_link: "https://github.com/zjj1280637679-ship-it"
