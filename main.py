@@ -232,7 +232,7 @@ class QQSearchPlugin(Star):
         """插件激活/载入生命周期钩子"""
         self._load_config()
         self._log.info(
-            f"[QQSearch] astrbot_plugin_qq_search v1.1.0 插件已初始化完毕。"
+            f"[QQSearch] astrbot_plugin_qq_search v1.2.1 插件已初始化完毕。"
             f"默认条数: {self.default_count}, 管理员数: {len(self.admins_id)}, "
             f"搜图上限: {self.max_find_images_limit}, 联动画图池: {self.auto_sync_minimal_draw}, "
             f"HTTP回退地址: {self.napcat_http_url}"

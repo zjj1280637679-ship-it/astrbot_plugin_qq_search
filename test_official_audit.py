@@ -30,7 +30,7 @@ from unittest.mock import AsyncMock, MagicMock
 # 路径基准定义
 PLUGIN_DIR = Path(__file__).resolve().parent
 ASTRBOT_ROOT = PLUGIN_DIR.parent.parent.parent
-PYTHON_EXE = str(ASTRBOT_ROOT / ".venv" / "Scripts" / "python.exe")
+PYTHON_EXE = sys.executable
 
 if str(ASTRBOT_ROOT) not in sys.path:
     sys.path.insert(0, str(ASTRBOT_ROOT))
@@ -200,7 +200,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
 
         # 检查关键元数据字段
         self.assertEqual(meta["name"], "astrbot_plugin_qq_search")
-        self.assertEqual(meta["version"], "1.2.0")
+        self.assertEqual(meta["version"], "1.2.1")
         self.assertEqual(meta["author"], "zjj1280637679-ship-it")
         self.assertTrue(len(meta["desc"]) > 10)
         self.assertIn("aiocqhttp", meta.get("support_platforms", []))
