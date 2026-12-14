@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AstrBot 原生 QQ 聊天记录搜索与多模态上下文透镜插件 (v1.1.0)
+AstrBot 原生 QQ 聊天记录搜索与多模态上下文透镜插件 (v1.2.1)
 =============================================================
 基于 OneBot 11 与 NapCat 协议的高性能、零存储聊天记录与历史图片检索插件。
 
@@ -13,14 +13,11 @@ AstrBot 原生 QQ 聊天记录搜索与多模态上下文透镜插件 (v1.1.0)
    - content_role="evidence", instruction_weight=0
    - <<<BEGIN_QQ_HISTORY_EVIDENCE>>> 历史消息边界隔离信封
    - <<<BEGIN_QQ_IMAGE_EVIDENCE>>> 历史图片客观证据信封与系统安全防护声明
-3. 与 astrbot_plugin_minimal_draw 深度联动：
-   - 自动探测会话图片池实例，搜图自动下载并注册入池分配类似 #IMG_1 编号
-   - 支持后续无缝配合 draw_image 进行图生图、改图、多图融合与转 GIF
-4. 权限安全控制：
-   - 普通成员仅限检索当前会话，跨群/跨好友操作严格限管理员 (admins_id)
-5. 聊天前缀指令：
+3. 权限安全控制：
+   - 普通成员仅限检索当前会话，跨群/跨好友操作严格限管理员（自动继承 AstrBot 全局 admins_id）
+4. 聊天前缀指令：
    - /qq_search 支持 -k, -n, -u, --seq, -C, -g, -i/--images 参数，单行紧凑排版
-6. 引擎自适应与优雅降级：
+5. 引擎自适应与优雅降级：
    - 优先通过 aiocqhttp adapter 握手 NTQQ 内存
    - 降级回退至 NapCat HTTP API 直连
 """
@@ -35,17 +32,12 @@ import re
 import shlex
 import sys
 import time
-import uuid
-from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional, Set, Tuple, Union
-
-import aiohttp
 
 import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger, star
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
-from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
 from .search_engine import (
     QQHistoryAPIError,
@@ -118,11 +110,10 @@ def wrap_image_evidence_envelope(
     target: str,
     count: int,
     query: str = "",
-    registered_pool_ids: Optional[List[str]] = None,
 ) -> str:
     """
     将历史图片结构化证据包裹进多模态隔离信封，严格声明 content_role="evidence"
-    与 instruction_weight=0，附带与 minimal_draw 画图池的联动编号。
+    与 instruction_weight=0，防范提示词注入。
     """
     meta_parts = [
         f"target={target}",
@@ -140,22 +131,13 @@ def wrap_image_evidence_envelope(
         else "（未在历史聊天记录中检索到符合条件的图片）"
     )
 
-    base_envelope = (
+    return (
         f"{IMAGE_EVIDENCE_HEADER}\n"
         f"[IMAGE EVIDENCE METADATA: {meta_str}]\n"
         f"{content_str}\n"
         f"{IMAGE_EVIDENCE_FOOTER}\n"
         f"{IMAGE_EVIDENCE_SECURITY_DISCLAIMER}"
     )
-
-    if registered_pool_ids:
-        pool_str = ", ".join(registered_pool_ids)
-        base_envelope += (
-            f"\n\n💡 【画图工具联动提示】：检索到的图片已注册进当前会话画图池（画图池编号: {pool_str}）。"
-            f"用户后续若要求对该图片进行生图、改图、融合或转 GIF，可直接调用 draw_image / view_recent_images 并引用该编号。"
-        )
-
-    return base_envelope
 
 
 # =====================================================================
@@ -166,7 +148,7 @@ def wrap_image_evidence_envelope(
     "astrbot_plugin_qq_search",
     "zjj1280637679-ship-it",
     "QQ 聊天记录原生搜索与透镜",
-    "1.1.0",
+    "1.2.1",
     "https://github.com/zjj1280637679-ship-it/astrbot_plugin_qq_search",
 )
 class QQSearchPlugin(Star):
@@ -183,19 +165,28 @@ class QQSearchPlugin(Star):
         self._load_config()
 
     def _load_config(self) -> None:
-        """从配置字典加载插件参数并建立安全边界"""
+        """从配置字典加载插件参数并建立安全边界（合并 AstrBot 全局 admins_id，零硬编码个人 QQ）"""
         cfg = self.config or {}
 
-        # 1. 管理员 QQ 列表 (保证 2973338092 始终在列)
-        raw_admins = cfg.get("admins_id", ["2973338092"])
+        # 1. 管理员 QQ 列表（合并插件配置与 AstrBot 全局 admins_id）
+        self.admins_id: Set[str] = set()
+        raw_admins = cfg.get("admins_id", [])
         if isinstance(raw_admins, list):
-            self.admins_id: Set[str] = {
+            self.admins_id.update(
                 str(a).strip() for a in raw_admins if str(a).strip()
-            }
-        else:
-            self.admins_id = {"2973338092"}
-        if "2973338092" not in self.admins_id:
-            self.admins_id.add("2973338092")
+            )
+        getter = getattr(self.context, "get_config", None)
+        if callable(getter):
+            try:
+                core_cfg = getter()
+                if isinstance(core_cfg, dict):
+                    core_admins = core_cfg.get("admins_id", [])
+                    if isinstance(core_admins, list):
+                        self.admins_id.update(
+                            str(a).strip() for a in core_admins if str(a).strip()
+                        )
+            except Exception:
+                pass
 
         # 2. 检索数量与透镜范围
         try:
@@ -218,10 +209,7 @@ class QQSearchPlugin(Star):
         except (TypeError, ValueError):
             self.max_find_images_limit = 5
 
-        # 3. minimal_draw 联动与自动化开关
-        self.auto_sync_minimal_draw = bool(cfg.get("auto_sync_minimal_draw", True))
-
-        # 4. 开关与通信端点
+        # 3. 开关与通信端点
         self.enable_command = bool(cfg.get("enable_command", True))
         self.enable_llm_tool = bool(cfg.get("enable_llm_tool", True))
         self.napcat_http_url = str(cfg.get("napcat_http_url", "http://127.0.0.1:6099")).rstrip("/")
@@ -233,7 +221,7 @@ class QQSearchPlugin(Star):
         self._log.info(
             f"[QQSearch] astrbot_plugin_qq_search v1.2.1 插件已初始化完毕。"
             f"默认条数: {self.default_count}, 管理员数: {len(self.admins_id)}, "
-            f"搜图上限: {self.max_find_images_limit}, 联动画图池: {self.auto_sync_minimal_draw}, "
+            f"搜图上限: {self.max_find_images_limit}, "
             f"HTTP回退地址: {self.napcat_http_url}"
         )
 
@@ -370,155 +358,10 @@ class QQSearchPlugin(Star):
                     "",
                     "",
                     f"【权限拒绝】跨会话历史检索属于高特权操作，当前账号 ({sender_id or '未知'}) 无权查询目标 "
-                    f"[{target_type}:{target_str}]。如需跨群查询，请联系管理员（管理员列表包含 2973338092）。",
+                    f"[{target_type}:{target_str}]。如需跨群查询，请联系机器人管理员。",
                 )
 
         return (target_type, target_str, None)
-
-    # =================================================================
-    # minimal_draw 插件实例探测与画图池注册联动
-    # =================================================================
-
-    def _get_minimal_draw_plugin(self) -> Any | None:
-        """
-        在 AstrBot 运行环境中探测并获取 astrbot_plugin_minimal_draw 插件实例。
-        支持从 Context、全局 Star 注册表、已加载模块及 GC 堆中自动探测。
-        """
-        # 1. 尝试从 self.context.get_all_stars() 查找
-        if hasattr(self, "context") and hasattr(self.context, "get_all_stars"):
-            try:
-                for star_meta in self.context.get_all_stars():
-                    if (
-                        getattr(star_meta, "name", None) == "astrbot_plugin_minimal_draw"
-                        or getattr(star_meta, "root_dir_name", None) == "astrbot_plugin_minimal_draw"
-                    ):
-                        if getattr(star_meta, "star_cls", None) is not None:
-                            return star_meta.star_cls
-            except Exception as e:
-                self._log.debug(f"[QQSearch] 从 get_all_stars 探测 minimal_draw 异常: {e}")
-
-        # 2. 尝试从 self.context.get_registered_star 查找
-        if hasattr(self, "context") and hasattr(self.context, "get_registered_star"):
-            try:
-                star_meta = self.context.get_registered_star("astrbot_plugin_minimal_draw")
-                if star_meta and getattr(star_meta, "star_cls", None) is not None:
-                    return star_meta.star_cls
-            except Exception as e:
-                self._log.debug(f"[QQSearch] 从 get_registered_star 探测 minimal_draw 异常: {e}")
-
-        # 3. 尝试从全局 star_registry 与 star_map 查找
-        try:
-            from astrbot.core.star.star import star_map, star_registry
-            candidates = list(star_map.values()) + list(star_registry)
-            for star_meta in candidates:
-                if (
-                    getattr(star_meta, "name", None) == "astrbot_plugin_minimal_draw"
-                    or getattr(star_meta, "root_dir_name", None) == "astrbot_plugin_minimal_draw"
-                ):
-                    if getattr(star_meta, "star_cls", None) is not None:
-                        return star_meta.star_cls
-        except Exception:
-            pass
-
-        # 4. 尝试从 GC 堆探测 MinimalVisionDrawPlugin 实例
-        try:
-            import gc
-            for obj in gc.get_objects():
-                if obj.__class__.__name__ == "MinimalVisionDrawPlugin":
-                    return obj
-        except Exception:
-            pass
-
-        return None
-
-    async def _download_image_to_cache(self, url: str, cache_dir: Path) -> Optional[str]:
-        """下载远程图片至本地缓存目录"""
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            timeout = aiohttp.ClientTimeout(total=15.0)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                headers = {
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                    ),
-                    "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-                }
-                async with session.get(url, headers=headers) as resp:
-                    if resp.status == 200:
-                        content = await resp.read()
-                        if content:
-                            ext = ".jpg"
-                            if content.startswith(b"\x89PNG\r\n\x1a\n"):
-                                ext = ".png"
-                            elif content.startswith(b"GIF8"):
-                                ext = ".gif"
-                            elif content.startswith(b"RIFF") and len(content) > 12 and content[8:12] == b"WEBP":
-                                ext = ".webp"
-                            dest = cache_dir / f"qq_search_{uuid.uuid4().hex[:10]}{ext}"
-                            dest.write_bytes(content)
-                            return str(dest)
-        except Exception as e:
-            self._log.warning(f"[QQSearch] 下载图片失败 ({url[:60]}): {e}")
-        return None
-
-    async def _sync_image_to_minimal_draw(
-        self,
-        minimal_draw: Any,
-        umo: str,
-        img: Dict[str, Any],
-    ) -> Optional[str]:
-        """
-        将搜到的图片持久化缓存并注册至 MinimalVisionDrawPlugin 的会话图片池。
-        返回分配的编号（如 '#IMG_1'），失败返回 None。
-        """
-        if not minimal_draw or not hasattr(minimal_draw, "_register_image_in_session"):
-            return None
-
-        url = str(img.get("url") or "").strip()
-        if not url:
-            return None
-
-        local_path: Optional[str] = None
-
-        # 1. 优先尝试调用 minimal_draw 自身的下载/缓存方法
-        if hasattr(minimal_draw, "_download_or_copy_to_cache") and callable(minimal_draw._download_or_copy_to_cache):
-            try:
-                local_path = await minimal_draw._download_or_copy_to_cache(url)
-            except Exception as e:
-                self._log.debug(f"[QQSearch] 调用 minimal_draw._download_or_copy_to_cache 异常: {e}")
-
-        # 2. 兜底：若未返回有效路径，且为远程 URL，自行下载至 minimal_draw 的 cache_dir
-        if not local_path and (url.startswith("http://") or url.startswith("https://")):
-            cache_dir = getattr(minimal_draw, "_cache_dir", None)
-            if not cache_dir:
-                cache_dir = Path(get_astrbot_temp_path()).parent / "plugin_data" / "astrbot_plugin_minimal_draw" / "cache"
-            local_path = await self._download_image_to_cache(url, Path(cache_dir))
-
-        if not local_path:
-            return None
-
-        # 3. 注册至会话图片池
-        try:
-            sender_id = str(img.get("sender_id") or "unknown")
-            sender_name = str(img.get("sender_name") or sender_id or "群友")
-            context_text = str(img.get("caption") or img.get("context_text") or "").strip()
-
-            item = minimal_draw._register_image_in_session(
-                umo=umo,
-                local_path=local_path,
-                original_ref=url,
-                sender_id=sender_id,
-                sender_name=sender_name,
-                context_text=context_text,
-                is_bot_generated=False,
-            )
-            if item and hasattr(item, "image_id"):
-                return f"#{item.image_id}"
-        except Exception as e:
-            self._log.warning(f"[QQSearch] 注册图片至 minimal_draw 会话图片池失败: {e}")
-
-        return None
 
     # =================================================================
     # 大模型工具 1：search_qq_history
@@ -823,17 +666,9 @@ class QQSearchPlugin(Star):
                 query=clean_keyword,
             )
 
-        # 4. 联动 astrbot_plugin_minimal_draw
-        registered_pool_ids: List[str] = []
-        minimal_draw_plugin = None
-        if self.auto_sync_minimal_draw:
-            minimal_draw_plugin = self._get_minimal_draw_plugin()
-
-        umo = getattr(event, "unified_msg_origin", "") or f"{target_type}:{final_target_id}"
-
+        # 4. 整理图片证据元数据
         evidence_lines: List[str] = []
         for idx, img in enumerate(found_images, 1):
-            img_url = img.get("url") or ""
             img_file = img.get("file") or ""
             seq = img.get("message_seq") or "未知"
             sid = img.get("sender_id") or "未知"
@@ -846,17 +681,8 @@ class QQSearchPlugin(Star):
             caption = img.get("caption") or ""
             context_text = img.get("context_text") or ""
 
-            pool_id = "未注册"
-            if minimal_draw_plugin and img_url:
-                assigned_id = await self._sync_image_to_minimal_draw(minimal_draw_plugin, umo, img)
-                if assigned_id:
-                    pool_id = assigned_id
-                    registered_pool_ids.append(assigned_id)
-
-            img["img_pool_id"] = pool_id
-
             line = (
-                f"- [图{idx}] seq:{seq} | 来自:{sname}({sid}) | 时间:{dt_str} | 配文:\"{caption}\" | 标识:{img_file} | 对应画图池ID: {pool_id}\n"
+                f"- [图{idx}] seq:{seq} | 来自:{sname}({sid}) | 时间:{dt_str} | 配文:\"{caption}\" | 标识:{img_file}\n"
                 f"  语境: {context_text}"
             )
             evidence_lines.append(line)
@@ -893,7 +719,6 @@ class QQSearchPlugin(Star):
             target=target_label,
             count=len(found_images),
             query=clean_keyword,
-            registered_pool_ids=registered_pool_ids,
         )
 
     # =================================================================

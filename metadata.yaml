@@ -3,14 +3,13 @@ display_name: "翻旧账专家"
 desc: >-
   基于 OneBot 11 与 NapCat 协议的零存储 NTQQ 原生聊天记录检索与上下文透镜多模态插件。
   直连 NapCat 内存级消息流，提供无关键词自适应时间线、多维度关键词深度溯源、以指定消息为锚点的上下文透镜展开 (open_qq_context)；
-  全新升级 v1.1.0 多模态图文互锁引擎与以文找图 (find_qq_images)，支持群聊/私聊历史图片提取与回显，
-  并与 astrbot_plugin_minimal_draw 视觉画图生态深度联动（搜图自动注册进 #IMG_n 图片池，赋能图生图与 GIF 制作）；
+  全新升级多模态图文互锁引擎与以文找图 (find_qq_images)，支持群聊/私聊历史图片提取与原图直发回显；
   内置 content_role='evidence' 与 instruction_weight=0 提示词注入安全信封隔离防护与跨群管理员权限沙箱。
 short_desc: 零存储 NTQQ 聊天记录与多模态以文搜图透镜
 help: >-
   1. AI 自动按需调用 search_qq_history 检索群聊/私聊近期记录或关键词追溯；
   2. AI 调用 open_qq_context 以指定 message_seq 展开前后上下文透镜；
-  3. AI 调用 find_qq_images 以文找图，提取历史图片并可自动同步至 minimal_draw 图片池 (#IMG_n)；
+  3. AI 调用 find_qq_images 以文找图，提取历史图片并可选直接回发原图；
   4. 聊天指令：/qq_search [-k 关键词] [-n 数量] [-C 上下文扩展数] [-u 用户QQ] [--seq 起始SEQ] [--group 群号] [-i 仅搜图片]；
   5. 独立终端调试工具：python cli.py --keyword 检索词 [-i/--images]。
 version: "1.2.1"

@@ -1,12 +1,10 @@
 {
   "admins_id": {
     "title": "拥有跨群查询与全局检索权限的管理员 QQ 列表",
-    "description": "拥有跨群查询与全局检索权限的管理员 QQ 列表",
+    "description": "拥有跨群查询与全局检索权限的管理员 QQ 列表（自动合并 AstrBot 全局 admins_id）",
     "type": "list",
-    "default": [
-      "2973338092"
-    ],
-    "hint": "管理员QQ号列表，具备跨群与私聊检索所有群聊历史记录的全局权限"
+    "default": [],
+    "hint": "额外管理员 QQ 号列表，留空则自动继承 AstrBot 全局管理员"
   },
   "default_count": {
     "title": "默认检索条数",
@@ -42,14 +40,7 @@
     "default": 5,
     "minimum": 1,
     "maximum": 10,
-    "hint": "AI 调用 find_qq_images 时允许回显和推入图片池的最大图片张数"
-  },
-  "auto_sync_minimal_draw": {
-    "title": "自动同步至 minimal_draw 图片池",
-    "description": "自动同步至 minimal_draw 图片池",
-    "type": "bool",
-    "default": true,
-    "hint": "搜出的图片是否自动持久化并注册至 minimal_draw 会话图片池供生图改图使用"
+    "hint": "AI 调用 find_qq_images 时允许回显的最大图片张数"
   },
   "enable_command": {
     "title": "启用 /qq_search 聊天指令",

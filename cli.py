@@ -88,7 +88,6 @@ def load_default_config() -> Dict[str, Any]:
         "max_context_expand": 10,
         "max_search_depth": 500,
         "max_find_images_limit": 5,
-        "auto_sync_minimal_draw": True,
     }
     if schema_file.is_file():
         try:
@@ -433,7 +432,7 @@ async def run_cli(args: argparse.Namespace, defaults: Dict[str, Any]) -> int:
             renderer.print_messages(msgs, keyword=kw, images_only_mode=is_images_only)
 
             hint = (
-                "提取到的图片直链可直接配合 minimal_draw 画图插件进行以图生图"
+                "提取到的图片直链可用于历史回溯与原图查看"
                 if is_images_only
                 else "可使用 --seq <seq> -C 3 展开单条消息前后上下文透镜"
             )

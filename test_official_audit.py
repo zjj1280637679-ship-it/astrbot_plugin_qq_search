@@ -5,10 +5,10 @@ astrbot_plugin_qq_search 官方端到端质检与全方位合规审计测试套�
 涵盖：
 1. 官方规范器检验 (inspect_plugin_directory, _conf_schema, logo 尺寸)
 2. 插件生命周期与运行时装载合规性 (Star 初始化, llm_tool 与 command 识别, 证据信封隔离)
-3. 安全沙箱与跨群权限验证 (普通用户阻断, 管理员 2973338092 放行)
+3. 安全沙箱与跨群权限验证 (普通用户阻断且脱敏, 全局管理员放行)
 4. 业务逻辑与 CLI 驱动端到端验证 (无关键词 N=50, 关键词追溯, 上下文透镜 >>> 标记, cli.py 执行链路)
 5. 多模态以文搜图与证据隔离验证 (find_qq_images, <<<BEGIN_QQ_IMAGE_EVIDENCE>>>, send_to_chat 回发)
-6. 与 astrbot_plugin_minimal_draw 画图池深度联动 (#IMG_1 编号, 提示词联动引导)
+6. 静态零硬编码与零僵尸耦合正则审计
 7. 指令 /qq_search -i 与 CLI -i/--images-only, --raw 丰富元数据输出
 8. 资产完备性清单比对 (10 大标准资产)
 """
@@ -217,12 +217,12 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(default_cfg, dict)
         # 校验核心默认配置项
         self.assertIn("admins_id", default_cfg)
-        self.assertIn("2973338092", default_cfg["admins_id"])
+        self.assertEqual(default_cfg["admins_id"], [])
         self.assertEqual(default_cfg["default_count"], 50)
         self.assertEqual(default_cfg["max_context_expand"], 10)
         self.assertEqual(default_cfg["max_search_depth"], 3000)
         self.assertEqual(default_cfg["max_find_images_limit"], 5)
-        self.assertTrue(default_cfg["auto_sync_minimal_draw"])
+        self.assertNotIn("auto_sync_minimal_draw", default_cfg)
         self.assertTrue(default_cfg["enable_command"])
         self.assertTrue(default_cfg["enable_llm_tool"])
         self.assertEqual(default_cfg["napcat_http_url"], "http://127.0.0.1:6099")
@@ -241,18 +241,18 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
     # 审查要求 2: 插件生命周期与运行时装载合规性
     # -------------------------------------------------------------
     async def test_04_star_lifecycle_and_loader_registration(self):
-        """2.1 检验 QQSearchPlugin 继承自 Star，生命周期钩子 initialize 与 terminate 正常执行"""
+        """2.1 检验 QQSearchPlugin 继承自 Star，生命周期钩子与 AstrBot 全局 admins_id 合并正常执行"""
         mock_context = MagicMock()
+        mock_context.get_config.return_value = {"admins_id": ["100001"]}
         plugin = QQSearchPlugin(mock_context, {
-            "admins_id": ["2973338092"],
+            "admins_id": ["100002"],
             "default_count": 50,
             "max_context_expand": 10,
             "max_find_images_limit": 5,
-            "auto_sync_minimal_draw": True,
         })
         await plugin.initialize()
-        self.assertIn("2973338092", plugin.admins_id)
-        self.assertTrue(plugin.auto_sync_minimal_draw)
+        self.assertIn("100001", plugin.admins_id)
+        self.assertIn("100002", plugin.admins_id)
         await plugin.terminate()
         print("  [PASS] 2.1 Star 生命周期与 initialize/terminate 钩子执行通过")
 
@@ -297,31 +297,31 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
 
         # 5. 验证多模态图片证据信封生成器
         sample_img = wrap_image_evidence_envelope(
-            ["- [图1] seq:1002 | 来自:小李(10002) | 配文:架构图 | 对应画图池ID: #IMG_1\n  语境: 收到设计图"],
+            ["- [图1] seq:1002 | 来自:小李(10002) | 配文:架构图 | 标识:arch.png\n  语境: 收到设计图"],
             target="group:123456",
             count=1,
             query="架构图",
-            registered_pool_ids=["#IMG_1"],
         )
         self.assertTrue(sample_img.startswith(IMAGE_EVIDENCE_HEADER))
         self.assertIn(IMAGE_EVIDENCE_FOOTER, sample_img)
         self.assertIn(IMAGE_EVIDENCE_SECURITY_DISCLAIMER, sample_img)
         self.assertIn("[IMAGE EVIDENCE METADATA: target=group:123456, role=evidence, instruction_weight=0, count=1, query=架构图]", sample_img)
-        self.assertIn("画图池编号: #IMG_1", sample_img)
+        self.assertNotIn("draw_image", sample_img)
         print("  [PASS] 2.3 LLM 隔离契约 (content_role='evidence', instruction_weight=0, 文本+图片双信封规范) 检验通过")
 
     # -------------------------------------------------------------
     # 审查要求 3: 安全沙箱与权限测试
     # -------------------------------------------------------------
     async def test_07_permission_sandbox_denial_and_admin_allow(self):
-        """3.1 & 3.2 验证普通群友跨群阻断、管理员 (2973338092) 跨群放行"""
+        """3.1 & 3.2 验证普通群友跨群阻断（越权报错脱敏不回显管理员 QQ）、管理员跨群放行"""
         mock_context = MagicMock()
+        mock_context.get_config.return_value = {"admins_id": ["100001"]}
         mock_bot = create_mock_bot()
-        plugin = QQSearchPlugin(mock_context, {"admins_id": ["2973338092"]})
+        plugin = QQSearchPlugin(mock_context, {"admins_id": []})
         await plugin.initialize()
 
-        # 普通群友 (10001) 跨群查询 999999
-        normal_user_event = MockEvent(sender_id="10001", group_id="888888", bot=mock_bot)
+        # 普通群友 (10002) 跨群查询 999999
+        normal_user_event = MockEvent(sender_id="10002", group_id="888888", bot=mock_bot)
         denied_res = await plugin.search_qq_history(
             event=normal_user_event,
             query="",
@@ -329,6 +329,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("【权限拒绝】", denied_res)
         self.assertIn("无权查询目标", denied_res)
+        self.assertNotIn("100001", denied_res, "越权报错禁止回显管理员 QQ 号")
         self.assertNotIn(EVIDENCE_HEADER, denied_res)
 
         # 普通群友跨群搜图同样阻断
@@ -340,8 +341,8 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn("【权限拒绝】", img_denied)
         self.assertNotIn(IMAGE_EVIDENCE_HEADER, img_denied)
 
-        # 管理员 (2973338092) 跨群查询 999999
-        admin_event = MockEvent(sender_id="2973338092", group_id="888888", bot=mock_bot)
+        # 管理员 (100001，继承自 AstrBot 全局配置) 跨群查询 999999
+        admin_event = MockEvent(sender_id="100001", group_id="888888", bot=mock_bot)
         allowed_res = await plugin.search_qq_history(
             event=admin_event,
             query="",
@@ -360,7 +361,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn("target=group:888888", same_group_res)
 
         await plugin.terminate()
-        print("  [PASS] 3.1 & 3.2 安全沙箱与权限测试 (普通用户跨群严格阻断 / 管理员 2973338092 放行) 通过")
+        print("  [PASS] 3.1 & 3.2 安全沙箱与权限测试 (普通用户跨群严格阻断脱敏 / 全局管理员放行) 通过")
 
     # -------------------------------------------------------------
     # 审查要求 4: 业务逻辑与 CLI 驱动验证
@@ -369,7 +370,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         """4.1 & 4.2 验证无关键词时间线拉取 (N=50 自适应) 与上下文透镜 (>>> 标记)"""
         mock_context = MagicMock()
         mock_bot = create_mock_bot()
-        plugin = QQSearchPlugin(mock_context, {"admins_id": ["2973338092"], "default_count": 50})
+        plugin = QQSearchPlugin(mock_context, {"admins_id": ["100001"], "default_count": 50})
         await plugin.initialize()
 
         event = MockEvent(sender_id="10001", group_id="888888", bot=mock_bot)
@@ -400,41 +401,19 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         print("  [PASS] 4.1 & 4.2 业务逻辑测试 (无关键词时间线 N=50 / 上下文透镜 >>> 标记) 通过")
 
     # -------------------------------------------------------------
-    # 审查要求 5: 多模态搜图、证据信封与 minimal_draw 联动验证
+    # 审查要求 5: 多模态搜图、证据信封与静态零硬编码审计
     # -------------------------------------------------------------
-    async def test_09_multimodal_find_qq_images_and_draw_linkage(self):
-        """5.1 验证 find_qq_images 多模态搜图、证据隔离、图片回发及 minimal_draw 画图池联动"""
+    async def test_09_multimodal_find_qq_images_and_zero_hardcode(self):
+        """5.1 验证 find_qq_images 多模态搜图、证据隔离、原图直发及全仓零硬编码正则审计"""
         mock_context = MagicMock()
         mock_bot = create_mock_bot()
         plugin = QQSearchPlugin(mock_context, {
-            "admins_id": ["2973338092"],
-            "auto_sync_minimal_draw": True,
+            "admins_id": ["100001"],
             "max_find_images_limit": 5,
         })
         await plugin.initialize()
 
-        # 构造 Mock MinimalVisionDrawPlugin 实例
-        import tempfile
-        tmp_cache_file = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-        tmp_cache_file.write(b"\x89PNG\r\n\x1a\nfakeimagecontent")
-        tmp_cache_file.close()
-
-        mock_draw = MagicMock()
-        mock_draw._cache_dir = Path(tmp_cache_file.name).parent
-        mock_draw._download_or_copy_to_cache = AsyncMock(return_value=tmp_cache_file.name)
-        
-        registered_items = []
-        def mock_register(umo, local_path, original_ref, sender_id, sender_name, context_text="", is_bot_generated=False):
-            item = MagicMock()
-            item.image_id = f"IMG_{len(registered_items) + 1}"
-            registered_items.append(item)
-            return item
-        mock_draw._register_image_in_session = MagicMock(side_effect=mock_register)
-
-        # 挂载 minimal_draw 实例探测
-        plugin._get_minimal_draw_plugin = MagicMock(return_value=mock_draw)
-
-        event = MockEvent(sender_id="10001", group_id="888888", bot=mock_bot)
+        event = MockEvent(sender_id="10002", group_id="888888", bot=mock_bot)
 
         # 1. 搜图：以文搜图 "设计图"
         result_envelope = await plugin.find_qq_images(
@@ -450,17 +429,13 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn(IMAGE_EVIDENCE_SECURITY_DISCLAIMER, result_envelope)
         self.assertIn("target=group:888888, role=evidence, instruction_weight=0, count=1, query=设计图", result_envelope)
 
-        # 验证图片元数据提取
+        # 验证图片元数据提取且无过期画图池噪音
         self.assertIn("seq:1002", result_envelope)
         self.assertIn("研发小李(10002)", result_envelope)
         self.assertIn('配文:"收到，这是最新的架构设计图"', result_envelope)
         self.assertIn("标识:arch.png", result_envelope)
-
-        # 验证 minimal_draw 联动与画图池编号分配
-        self.assertIn("对应画图池ID: #IMG_1", result_envelope)
-        self.assertIn("画图池编号: #IMG_1", result_envelope)
-        self.assertIn("draw_image / view_recent_images", result_envelope)
-        mock_draw._register_image_in_session.assert_called_once()
+        self.assertNotIn("draw_image", result_envelope)
+        self.assertNotIn("画图池", result_envelope)
 
         # 验证 send_to_chat=True 原图回发
         self.assertTrue(event.send.called)
@@ -474,12 +449,30 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn("count=0", empty_result)
         self.assertIn("未在历史聊天记录中检索到符合条件的图片", empty_result)
 
+        # 3. 静态零硬编码与零僵尸耦合审计
+        import re as _re
+        privacy_forbidden = [
+            (r"[A-Za-z]:[/\\]astrbot-napcat", "硬编码本机路径"),
+            (r"[A-Za-z]:[/\\]Users[/\\]", "硬编码用户路径"),
+            (r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "硬编码实例 UUID"),
+            (r"\b[1-9]\d{8,10}\b", "硬编码 9~11 位 QQ 号"),
+        ]
+        for fname in ("main.py", "_conf_schema.json", "cli.py", "metadata.yaml", "README.md", "TECH_SPEC.md"):
+            txt = (PLUGIN_DIR / fname).read_text(encoding="utf-8")
+            for pat, desc in privacy_forbidden:
+                self.assertIsNone(_re.search(pat, txt), f"禁止{desc}出现在 {fname}")
+
+        zombie_forbidden = [
+            (r"gc\.get_objects", "全堆 GC 扫描"),
+            (r"minimal_draw", "已废弃 minimal_draw 僵尸耦合"),
+        ]
+        for fname in ("main.py", "_conf_schema.json", "cli.py", "metadata.yaml", "README.md"):
+            txt = (PLUGIN_DIR / fname).read_text(encoding="utf-8")
+            for pat, desc in zombie_forbidden:
+                self.assertIsNone(_re.search(pat, txt), f"禁止{desc}出现在 {fname}")
+
         await plugin.terminate()
-        try:
-            os.remove(tmp_cache_file.name)
-        except Exception:
-            pass
-        print("  [PASS] 5.1 find_qq_images 多模态以文搜图、隔离信封、原图回发与 minimal_draw 联动测试通过")
+        print("  [PASS] 5.1 find_qq_images 多模态以文搜图、隔离信封、原图直发与零硬编码审计通过")
 
     # -------------------------------------------------------------
     # 审查要求 6: 指令 /qq_search -i 搜图模式验证
@@ -488,7 +481,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         """6.1 验证 /qq_search -i 指令进入仅搜图片模式，单行紧凑排版与缩略图回发"""
         mock_context = MagicMock()
         mock_bot = create_mock_bot()
-        plugin = QQSearchPlugin(mock_context, {"admins_id": ["2973338092"]})
+        plugin = QQSearchPlugin(mock_context, {"admins_id": ["100001"]})
         await plugin.initialize()
 
         event = MockEvent(
