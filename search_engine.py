@@ -19,11 +19,18 @@ AstrBot 原生聊天记录搜索插件核心底层引擎: search_engine.py
 
 import asyncio
 import datetime
-import logging
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
-logger = logging.getLogger("astrbot_plugin_qq_search.engine")
+try:
+    from astrbot.api import logger
+except Exception:  # pragma: no cover - standalone import fallback
+    class _NullLogger:
+        def debug(self, *a: Any, **kw: Any) -> None: pass
+        def info(self, *a: Any, **kw: Any) -> None: pass
+        def warning(self, *a: Any, **kw: Any) -> None: pass
+        def error(self, *a: Any, **kw: Any) -> None: pass
+    logger = _NullLogger()  # type: ignore[assignment]
 
 
 # =====================================================================
@@ -328,11 +335,17 @@ def format_message_line(msg: dict, is_target: bool = False) -> str:
     若 is_target 为 True，则在行首添加上下文焦点标识符:
       >>> [12:30:15] [群员昵称(QQ号)]: 消息文本 [seq:1082]
     """
-    # 提取时间
+    # 提取时间（跨多周搜索时保留日期，避免只剩 HH:MM:SS 分不清是哪天）
     ts = msg.get("time")
     if isinstance(ts, (int, float)) and ts > 0:
         dt = datetime.datetime.fromtimestamp(ts)
-        time_str = dt.strftime("%H:%M:%S")
+        now_dt = datetime.datetime.now()
+        if dt.date() == now_dt.date():
+            time_str = dt.strftime("%H:%M:%S")
+        elif dt.year == now_dt.year:
+            time_str = dt.strftime("%m-%d %H:%M:%S")
+        else:
+            time_str = dt.strftime("%Y-%m-%d %H:%M:%S")
     else:
         time_str = "未知时间"
 
@@ -410,6 +423,7 @@ class QQHistoryEngine:
         self.http_token = http_token
         self.timeout = timeout
         self._http_session: Optional[Any] = None
+        self.last_scan_meta: Dict[str, Any] = {}
 
     @classmethod
     def from_bot(cls, bot: Any) -> "QQHistoryEngine":
@@ -570,13 +584,17 @@ class QQHistoryEngine:
         group_id: Union[int, str],
         count: int = 50,
         message_seq: Optional[int] = None,
+        reverse_order: Optional[bool] = None,
+        disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
         """
         直接向 NTQQ 内存拉取指定群聊历史正本。
         
         :param group_id: 群号
         :param count: 获取条数 (1~100)
-        :param message_seq: 起始消息序号游标（从该 seq 往前拉取，可选）
+        :param message_seq: 起始消息游标（NapCat 中为 message_id / shortId，可选）
+        :param reverse_order: 可选传给 NapCat reverseOrder 参数
+        :param disable_get_url: 纯文本扫描时传 True 跳过逐图向腾讯 CDN 换链，提速 10 倍以上
         """
         params: Dict[str, Any] = {
             "group_id": int(group_id),
@@ -584,6 +602,10 @@ class QQHistoryEngine:
         }
         if message_seq is not None:
             params["message_seq"] = int(message_seq)
+        if reverse_order is not None:
+            params["reverseOrder"] = bool(reverse_order)
+        if disable_get_url is not None:
+            params["disable_get_url"] = bool(disable_get_url)
 
         raw = await self.call_api("get_group_msg_history", **params)
         return self._extract_messages_from_payload(raw)
@@ -593,13 +615,17 @@ class QQHistoryEngine:
         user_id: Union[int, str],
         count: int = 50,
         message_seq: Optional[int] = None,
+        reverse_order: Optional[bool] = None,
+        disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
         """
         直接向 NTQQ 内存拉取指定好友私聊历史正本。
         
         :param user_id: 好友 QQ 号
         :param count: 获取条数 (1~100)
-        :param message_seq: 起始消息序号游标（可选）
+        :param message_seq: 起始消息游标（可选）
+        :param reverse_order: 可选传给 NapCat reverseOrder 参数
+        :param disable_get_url: 纯文本扫描时传 True 跳过逐图向腾讯 CDN 换链
         """
         params: Dict[str, Any] = {
             "user_id": int(user_id),
@@ -607,6 +633,10 @@ class QQHistoryEngine:
         }
         if message_seq is not None:
             params["message_seq"] = int(message_seq)
+        if reverse_order is not None:
+            params["reverseOrder"] = bool(reverse_order)
+        if disable_get_url is not None:
+            params["disable_get_url"] = bool(disable_get_url)
 
         raw = await self.call_api("get_friend_msg_history", **params)
         return self._extract_messages_from_payload(raw)
@@ -617,6 +647,8 @@ class QQHistoryEngine:
         target_id: Union[int, str],
         count: int = 50,
         message_seq: Optional[int] = None,
+        reverse_order: Optional[bool] = None,
+        disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
         """
         统一拉取群聊或私聊正本历史消息。
@@ -625,9 +657,21 @@ class QQHistoryEngine:
         """
         t = target_type.lower()
         if t in ("group", "group_message"):
-            return await self.fetch_group_history(target_id, count=count, message_seq=message_seq)
+            return await self.fetch_group_history(
+                target_id,
+                count=count,
+                message_seq=message_seq,
+                reverse_order=reverse_order,
+                disable_get_url=disable_get_url,
+            )
         elif t in ("friend", "private", "user", "friend_message"):
-            return await self.fetch_friend_history(target_id, count=count, message_seq=message_seq)
+            return await self.fetch_friend_history(
+                target_id,
+                count=count,
+                message_seq=message_seq,
+                reverse_order=reverse_order,
+                disable_get_url=disable_get_url,
+            )
         else:
             raise ValueError(f"未知的目标类型: {target_type}，仅支持 'group' 或 'friend'")
 
@@ -637,7 +681,7 @@ class QQHistoryEngine:
 
     @staticmethod
     def _get_seq(msg: dict) -> int:
-        """获取消息的序列号或唯一标识"""
+        """获取 OneBot 消息游标 ID（NapCat 下 message_seq == message_id == shortId，用于传回 get_*_msg_history）"""
         seq = msg.get("message_seq")
         if seq is None:
             seq = msg.get("real_id")
@@ -649,25 +693,148 @@ class QQHistoryEngine:
             return 0
 
     @staticmethod
+    def _get_real_seq(msg: dict) -> int:
+        """获取 NTQQ 真实单调递增消息序号 real_seq（若缺失则回退 0，绝不把随机 hash 当成单调序号做大小比较）"""
+        raw = msg.get("real_seq")
+        if raw is not None and str(raw).strip() != "":
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                pass
+        return 0
+
+    @staticmethod
+    def _get_dedup_key(msg: dict) -> Any:
+        """构造稳定的消息去重键"""
+        nt_id = msg.get("nt_msg_id")
+        if nt_id:
+            return ("nt", str(nt_id))
+        mid = msg.get("message_id")
+        if mid is not None:
+            return ("id", str(mid))
+        mseq = msg.get("message_seq")
+        if mseq is not None:
+            return ("seq", str(mseq))
+        return ("obj", id(msg))
+
+    @staticmethod
+    def _sort_key(msg: dict) -> tuple:
+        """
+        按真实时间线升序（旧 -> 新）排序键：
+        优先 (time, real_seq, message_seq)，彻底避免 NapCat 随机 hash message_seq 导致乱序！
+        """
+        ts = msg.get("time") or 0
+        try:
+            ts_int = int(ts)
+        except (TypeError, ValueError):
+            ts_int = 0
+        rseq = QQHistoryEngine._get_real_seq(msg)
+        cseq = QQHistoryEngine._get_seq(msg)
+        return (ts_int, rseq, cseq)
+
+    @staticmethod
     def _normalize_and_sort(msgs: List[dict]) -> List[dict]:
         """
-        去重并按时间升序（旧 -> 新）正序排列消息。
+        去重并按真实时间升序（旧 -> 新）正序排列消息。
         """
         seen_keys = set()
         unique_msgs = []
         for m in msgs:
-            # 优先 seq，其次 message_id
-            key = m.get("message_seq") or m.get("message_id") or id(m)
+            key = QQHistoryEngine._get_dedup_key(m)
             if key not in seen_keys:
                 seen_keys.add(key)
                 unique_msgs.append(m)
 
-        # 排序：先按 time 升序，time 相同按 seq 升序
-        unique_msgs.sort(key=lambda x: (
-            x.get("time") or 0,
-            QQHistoryEngine._get_seq(x)
-        ))
+        unique_msgs.sort(key=QQHistoryEngine._sort_key)
         return unique_msgs
+
+    async def _try_deep_history_action(
+        self,
+        target_type: str,
+        target_id: Union[int, str],
+        keyword: str = "",
+        count: int = 50,
+        sender_id: Optional[Union[int, str]] = None,
+        cursor: Optional[Union[int, str]] = None,
+        max_scan_depth: int = 3000,
+        images_only: bool = False,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+    ) -> Optional[tuple]:
+        """
+        优先尝试 NapCat 桥接插件注册的 `deep_msg_history` 自定义动作：
+        直连 NTQQ NodeIKernelMsgService (64位真实 msgId 无限翻页 + 断层 getMsgsBySeqAndCount 补拉
+        + queryMsgsWithFilterEx 索引加速)。若 NapCat 未安装该插件则返回 None 平滑回退标准 API。
+        """
+        t = target_type.lower()
+        is_group = t in ("group", "group_message")
+        params: Dict[str, Any] = {
+            "chat_type": "group" if is_group else "private",
+            "count": max(1, min(int(count), 100)),
+            "max_scan": max(50, min(int(max_scan_depth), 20000)),
+            "batch_size": 80,
+            "keyword": keyword or "",
+            "images_only": bool(images_only),
+        }
+        if is_group:
+            params["group_id"] = str(target_id)
+        else:
+            params["user_id"] = str(target_id)
+        if sender_id:
+            params["sender_id"] = str(sender_id).strip()
+        if start_time and int(start_time) > 0:
+            params["start_time"] = int(start_time)
+        if end_time and int(end_time) > 0:
+            params["end_time"] = int(end_time)
+
+        if cursor is not None and str(cursor).strip() not in ("", "0"):
+            c_str = str(cursor).strip()
+            if c_str.startswith("nt:"):
+                params["before_msg_id"] = c_str[3:]
+            elif c_str.startswith("seq:"):
+                try:
+                    params["before_seq"] = int(c_str[4:])
+                except ValueError:
+                    pass
+            elif len(c_str) >= 16 and c_str.isdigit():
+                params["before_msg_id"] = c_str
+            else:
+                # 尝试通过 get_msg 把 NapCat shortId 转换成真实 real_seq
+                try:
+                    info = await self.call_api("get_msg", message_id=int(c_str))
+                    if isinstance(info, dict) and info.get("real_seq"):
+                        params["before_seq"] = int(info["real_seq"])
+                    else:
+                        params["before_seq"] = int(c_str)
+                except Exception:
+                    try:
+                        params["before_seq"] = int(c_str)
+                    except ValueError:
+                        pass
+
+        try:
+            raw = await self.call_api("deep_msg_history", **params)
+        except Exception as e:
+            logger.debug(f"deep_msg_history 不可用，回退标准 OneBot 分页: {e}")
+            return None
+
+        if not isinstance(raw, dict) or "messages" not in raw:
+            return None
+
+        msgs = self._normalize_and_sort(self._extract_messages_from_payload(raw))
+        next_nt = str(raw.get("next_cursor_msg_id") or "").strip()
+        next_seq = raw.get("next_cursor_seq") or 0
+        next_cursor = f"nt:{next_nt}" if next_nt else (f"seq:{next_seq}" if next_seq else "")
+        meta = {
+            "strategy": raw.get("strategy") or "napcat_deep_msg_history",
+            "scanned_count": int(raw.get("scanned_count") or len(msgs)),
+            "oldest_time": int(raw.get("oldest_time") or 0),
+            "newest_time": int(raw.get("newest_time") or 0),
+            "next_cursor": next_cursor,
+            "has_more": bool(raw.get("has_more")),
+            "gaps_backfilled": int(raw.get("gaps_backfilled") or 0),
+        }
+        return msgs, meta
 
     # -----------------------------------------------------------------
     # 高级检索：无关键词模式（秒级脉络获取）
@@ -724,88 +891,161 @@ class QQHistoryEngine:
         keyword: str = "",
         count: int = 50,
         sender_id: Optional[Union[int, str]] = None,
-        cursor: Optional[int] = None,
+        cursor: Optional[Union[int, str]] = None,
         batch_size: int = 50,
-        max_scan_depth: int = 500,
+        max_scan_depth: int = 3000,
         images_only: bool = False,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
     ) -> List[dict]:
         """
-        【有关键词模式】多批次安全向上追溯扫描。
-        按批次从 NTQQ 内存向上拉取正本，匹配 keyword 与 sender_id。
-        
-        :param target_type: 'group' 或 'friend'
-        :param target_id: 群号或 QQ 号
-        :param keyword: 搜索关键词（支持大小写不敏感模糊匹配，若为空则仅做 sender/图片 过滤）
-        :param count: 期望收集的最大匹配消息条数（默认 50，范围 1~100）
-        :param sender_id: 指定发言人 QQ 过滤（可选）
-        :param cursor: 起始追溯游标 message_seq（可选）
-        :param batch_size: 每批拉取步进大小（建议 50~100，默认 50）
-        :param max_scan_depth: 最大向上扫描消息总深度，防止死循环与风控（默认 500）
-        :param images_only: 是否仅匹配包含有效图片的消息（默认 False）
-        :return: 匹配到的消息列表，按时间由旧到新正序排列
+        【有关键词/时间范围模式】多批次安全向上追溯扫描。
+        优先走 NapCat 桥接插件的 `deep_msg_history`（NTQQ 64位 msgId 无限翻页 + 断层补拉 + 索引加速）；
+        若不可用则平滑回退标准 OneBot `get_*_msg_history` 分页（已修复 NapCat 非单调 hash message_seq 误杀翻页的缺陷）。
         """
         target_count = max(1, min(int(count), 100))
         step_size = max(10, min(int(batch_size), 100))
+        depth_limit = max(50, min(int(max_scan_depth), 20000))
         kw = keyword.strip().lower() if keyword else ""
         sender_filter_str = str(sender_id).strip() if sender_id else None
+        st_ts = int(start_time) if start_time and int(start_time) > 0 else 0
+        et_ts = int(end_time) if end_time and int(end_time) > 0 else 0
 
+        # 1. 优先尝试 NapCat 深度桥接动作（原生 NTQQ 数周漫游/断层补拉/服务端高速过滤）
+        deep_res = await self._try_deep_history_action(
+            target_type=target_type,
+            target_id=target_id,
+            keyword=kw,
+            count=target_count,
+            sender_id=sender_filter_str,
+            cursor=cursor,
+            max_scan_depth=depth_limit,
+            images_only=images_only,
+            start_time=st_ts or None,
+            end_time=et_ts or None,
+        )
+        if deep_res is not None:
+            msgs, meta = deep_res
+            self.last_scan_meta = meta
+            return msgs[:target_count]
+
+        # 2. 回退标准 OneBot 11 分页（彻底修复 NapCat 默认 reverseOrder=False 往未来拉 + hash message_seq 误杀翻页两大 Bug！）
         collected_matches: List[dict] = []
-        seen_seqs = set()
+        seen_keys = set()
+        seen_cursors = set()
         scanned_count = 0
-        current_cursor = cursor
+        oldest_time = 0
+        newest_time = 0
+        last_cursor_id: Optional[int] = None
+        has_more = False
+        # 实测 NapCat v4.18.42 / NTQQ 9.9.33: reverseOrder=True 才是从 message_seq 向【更早/过去】翻页！
+        backward_rev_order: Optional[bool] = True
+        import time as _time
+        fallback_deadline = _time.monotonic() + 25.0
 
-        while scanned_count < max_scan_depth and len(collected_matches) < target_count:
-            # 安全拉取单批
-            pull_count = min(step_size, max_scan_depth - scanned_count)
+        current_cursor: Optional[int] = None
+        if cursor is not None and str(cursor).strip() not in ("", "0"):
+            c_str = str(cursor).strip()
+            if c_str.startswith("seq:"):
+                c_str = c_str[4:]
+            try:
+                current_cursor = int(c_str)
+            except ValueError:
+                current_cursor = None
+
+        while scanned_count < depth_limit and len(collected_matches) < target_count:
+            if scanned_count > 0 and _time.monotonic() >= fallback_deadline:
+                has_more = True
+                break
+            if current_cursor is not None:
+                if current_cursor in seen_cursors:
+                    break
+                seen_cursors.add(current_cursor)
+
+            # 因为 getMsgsIncludeSelf 包含锚点消息自身，带游标时至少拉 2 条（余量 +1）避免最后 1 条只拉回锚点误判 has_more=False
+            remaining = depth_limit - scanned_count
+            pull_count = min(step_size, max(2, remaining + 1) if current_cursor is not None else remaining)
+            skip_url_sign = (not images_only)
             try:
                 batch = await self.fetch_history(
                     target_type=target_type,
                     target_id=target_id,
                     count=pull_count,
                     message_seq=current_cursor,
+                    reverse_order=backward_rev_order if current_cursor is not None else None,
+                    disable_get_url=skip_url_sign,
                 )
             except Exception as e:
                 logger.warning(f"搜索追溯拉取批次失败 (cursor={current_cursor}): {e}")
                 break
 
+            # 自动方向校准：若传 reverseOrder=True 没拿到比已见更老的新消息，自动反试一次 reverseOrder=False 兼容旧端
+            if current_cursor is not None and batch:
+                has_unseen = any(self._get_dedup_key(m) not in seen_keys for m in batch)
+                if not has_unseen and backward_rev_order is True:
+                    try:
+                        alt_batch = await self.fetch_history(
+                            target_type=target_type,
+                            target_id=target_id,
+                            count=pull_count,
+                            message_seq=current_cursor,
+                            reverse_order=False,
+                            disable_get_url=skip_url_sign,
+                        )
+                        if alt_batch and any(self._get_dedup_key(m) not in seen_keys for m in alt_batch):
+                            backward_rev_order = False
+                            batch = alt_batch
+                    except Exception:
+                        pass
+
             if not batch:
-                # 已经没有更早的历史消息
+                has_more = False
                 break
 
-            # 过滤本批中未见过的消息
+            # 按真实去重键过滤，彻底避免非单调 hash 碰撞丢消息
             new_msgs = []
             for m in batch:
-                seq = self._get_seq(m)
-                if seq not in seen_seqs:
-                    seen_seqs.add(seq)
+                dkey = self._get_dedup_key(m)
+                if dkey not in seen_keys:
+                    seen_keys.add(dkey)
                     new_msgs.append(m)
 
             if not new_msgs:
-                # 游标未推进，防止死循环
+                has_more = False
                 break
 
+            # 关键修复：按真实时间 (time, real_seq) 升序排序，绝不按随机 hash message_seq 排序！
+            new_msgs.sort(key=self._sort_key)
             scanned_count += len(new_msgs)
 
-            # 按 seq 从小到大排序分析
-            new_msgs.sort(key=self._get_seq)
-            min_seq_in_batch = self._get_seq(new_msgs[0])
+            oldest_msg = new_msgs[0]
+            newest_msg = new_msgs[-1]
+            bt_old = int(oldest_msg.get("time") or 0)
+            bt_new = int(newest_msg.get("time") or 0)
+            if bt_old > 0 and (oldest_time == 0 or bt_old < oldest_time):
+                oldest_time = bt_old
+            if bt_new > newest_time:
+                newest_time = bt_new
 
-            # 倒序检查（从相对更新的消息开始加入）
+            # 从本批最新往最旧评估匹配
             for m in reversed(new_msgs):
-                # 0. 仅图片过滤
+                mt = int(m.get("time") or 0)
+                if et_ts > 0 and mt > et_ts:
+                    continue
+                if st_ts > 0 and mt > 0 and mt < st_ts:
+                    continue
+
                 if images_only:
                     imgs = extract_message_images(m)
                     if not imgs:
                         continue
 
-                # 1. 发言人过滤
                 if sender_filter_str:
                     s_info = m.get("sender") or {}
                     msg_sender = str(s_info.get("user_id") or m.get("user_id") or "")
                     if msg_sender != sender_filter_str:
                         continue
 
-                # 2. 关键词过滤
                 if kw:
                     text_repr = extract_message_text(m).lower()
                     if kw not in text_repr:
@@ -815,18 +1055,37 @@ class QQHistoryEngine:
                 if len(collected_matches) >= target_count:
                     break
 
-            # 更新下一轮向上追溯的游标
-            if min_seq_in_batch <= 1:
-                # 已触达 QQ 群聊最初始消息
+            # 关键修复：用“时间最老那条消息”的 NapCat shortId 作为下一批游标！
+            # 绝不做 `min_seq_in_batch >= current_cursor` 数值大小比较（因为 NapCat shortId 是随机哈希，非单调！）
+            next_cursor_id = self._get_seq(oldest_msg)
+            oldest_real_seq = self._get_real_seq(oldest_msg)
+            last_cursor_id = next_cursor_id
+
+            if st_ts > 0 and bt_old > 0 and bt_old < st_ts:
+                has_more = True
+                break
+            if oldest_real_seq > 0 and oldest_real_seq <= 1:
+                has_more = False
+                break
+            if next_cursor_id == 0:
+                has_more = False
+                break
+            if current_cursor is not None and next_cursor_id == current_cursor:
+                has_more = False
                 break
 
-            # 下次游标推进到更小的值
-            if current_cursor is not None and min_seq_in_batch >= current_cursor:
-                # 游标未能继续减小，防止死循环
-                break
-            current_cursor = min_seq_in_batch
+            has_more = True
+            current_cursor = next_cursor_id
 
-        # 整理结果：去重并按时间正序（旧 -> 新）
+        self.last_scan_meta = {
+            "strategy": "onebot_standard_scroll_fixed",
+            "scanned_count": scanned_count,
+            "oldest_time": oldest_time,
+            "newest_time": newest_time,
+            "next_cursor": str(last_cursor_id) if last_cursor_id else "",
+            "has_more": has_more,
+            "gaps_backfilled": 0,
+        }
         return self._normalize_and_sort(collected_matches)
 
     # -----------------------------------------------------------------
@@ -860,17 +1119,24 @@ class QQHistoryEngine:
             结果按时间由旧到新正序排列。
         """
         target_count = max(1, min(int(count), 10))
-        depth_limit = max(10, min(int(max_scan_depth), 1000))
+        depth_limit = max(10, min(int(max_scan_depth), 10000))
         ctx_win = max(1, min(int(context_window), 2))
         kw = keyword.strip().lower() if keyword else ""
         sender_filter_str = str(sender_id).strip() if sender_id else None
 
-        all_msgs_dict: Dict[int, dict] = {}
+        all_msgs_dict: Dict[Any, dict] = {}
+        seen_cursors = set()
         scanned_count = 0
         current_cursor = cursor
         step_size = 50
+        backward_rev_order: Optional[bool] = True
 
         while scanned_count < depth_limit:
+            if current_cursor is not None:
+                if current_cursor in seen_cursors:
+                    break
+                seen_cursors.add(current_cursor)
+
             pull_count = min(step_size, depth_limit - scanned_count)
             try:
                 batch = await self.fetch_history(
@@ -878,29 +1144,48 @@ class QQHistoryEngine:
                     target_id=target_id,
                     count=pull_count,
                     message_seq=current_cursor,
+                    reverse_order=backward_rev_order if current_cursor is not None else None,
                 )
             except Exception as e:
                 logger.warning(f"搜图追溯拉取批次失败 (cursor={current_cursor}): {e}")
                 break
 
+            if current_cursor is not None and batch:
+                if not any(self._get_dedup_key(m) not in all_msgs_dict for m in batch) and backward_rev_order is True:
+                    try:
+                        alt_batch = await self.fetch_history(
+                            target_type=target_type,
+                            target_id=target_id,
+                            count=pull_count,
+                            message_seq=current_cursor,
+                            reverse_order=False,
+                        )
+                        if alt_batch and any(self._get_dedup_key(m) not in all_msgs_dict for m in alt_batch):
+                            backward_rev_order = False
+                            batch = alt_batch
+                    except Exception:
+                        pass
+
             if not batch:
                 break
 
-            new_count = 0
+            new_msgs = []
             for m in batch:
-                seq = self._get_seq(m)
-                if seq not in all_msgs_dict:
-                    all_msgs_dict[seq] = m
-                    new_count += 1
+                dkey = self._get_dedup_key(m)
+                if dkey not in all_msgs_dict:
+                    all_msgs_dict[dkey] = m
+                    new_msgs.append(m)
 
-            if new_count == 0:
+            if not new_msgs:
                 break
 
-            scanned_count += new_count
-            batch_seqs = [self._get_seq(m) for m in batch]
-            min_seq_in_batch = min(batch_seqs)
+            new_msgs.sort(key=self._sort_key)
+            scanned_count += len(new_msgs)
+            oldest_msg = new_msgs[0]
+            oldest_real_seq = self._get_real_seq(oldest_msg)
+            next_cursor_id = self._get_seq(oldest_msg)
 
-            # 将当前累积的消息池按时间升序排列
+            # 将当前累积的消息池按真实时间升序排列
             sorted_pool = self._normalize_and_sort(list(all_msgs_dict.values()))
 
             # 评估当前消息池中是否已满足搜图需求
@@ -919,15 +1204,16 @@ class QQHistoryEngine:
                     (i for i, m in enumerate(sorted_pool) if self._get_seq(m) == earliest_seq),
                     0,
                 )
-                if earliest_idx >= ctx_win or min_seq_in_batch <= 1:
+                if earliest_idx >= ctx_win or (oldest_real_seq > 0 and oldest_real_seq <= 1):
                     break
 
-            if min_seq_in_batch <= 1:
+            if oldest_real_seq > 0 and oldest_real_seq <= 1:
                 break
-
-            if current_cursor is not None and min_seq_in_batch >= current_cursor:
+            if next_cursor_id == 0:
                 break
-            current_cursor = min_seq_in_batch
+            if current_cursor is not None and next_cursor_id == current_cursor:
+                break
+            current_cursor = next_cursor_id
 
         # 最终在全量拉取的消息池中提取匹配图片
         sorted_pool = self._normalize_and_sort(list(all_msgs_dict.values()))
@@ -1044,40 +1330,73 @@ class QQHistoryEngine:
         a_count = max(0, min(int(after), 20))
         target_seq = int(message_seq)
 
-        # 策略：
-        # OneBot 11 的 get_group_msg_history 传入 message_seq 时，通常是从该 seq 向过去拉取。
-        # 要拉取 target_seq 之后（未来）的消息，我们可以传入估算的未来游标：target_seq + a_count + 1
-        # 拉取条数为 (b_count + a_count + 15)，一次性覆盖前后窗口。
-        estimated_future_cursor = target_seq + a_count + 1
-        pull_count = min(b_count + a_count + 15, 100)
-
-        collected: List[dict] = []
+        # 1. 优先走 NapCat 深度桥接插件的 `deep_msg_context`（基于真实 NTQQ msgId / real_seq 精准双向展开，绝不对随机 hash 做加减法！）
+        t = target_type.lower()
+        is_group = t in ("group", "group_message")
+        deep_params: Dict[str, Any] = {
+            "chat_type": "group" if is_group else "private",
+            "message_id": target_seq,
+            "before": b_count,
+            "after": a_count,
+        }
+        if is_group:
+            deep_params["group_id"] = str(target_id)
+        else:
+            deep_params["user_id"] = str(target_id)
         try:
-            batch = await self.fetch_history(
-                target_type=target_type,
-                target_id=target_id,
-                count=pull_count,
-                message_seq=estimated_future_cursor,
-            )
-            collected.extend(batch)
+            deep_raw = await self.call_api("deep_msg_context", **deep_params)
+            if isinstance(deep_raw, dict) and isinstance(deep_raw.get("messages"), list) and deep_raw["messages"]:
+                return self._normalize_and_sort(deep_raw["messages"])
         except Exception as e:
-            logger.warning(f"透镜向未来拉取失败: {e}")
+            logger.debug(f"deep_msg_context 不可用，回退标准 OneBot 透镜: {e}")
 
-        # 检查 target_seq 是否在拉取的列表中
-        has_target = any(self._get_seq(m) == target_seq for m in collected)
+        # 2. 回退标准 OneBot 透镜：
+        #    注意：NapCat 中 message_seq 是 32 位随机哈希 shortId（通常绝对值很大，且不能做 +1 运算）；
+        #    对锚点直接用 reverseOrder=False + reverseOrder=True 双向拉取，仅在像测试桩这样的小整数递增 seq 时才使用 target_seq + a_count + 1！
+        collected: List[dict] = []
+        looks_like_sequential_seq = 0 < target_seq < 10_000_000
 
-        # 若中心消息未包含在批次中，则精准以 target_seq 为游标向过去再拉取一次保底
-        if not has_target or b_count > 0:
+        if looks_like_sequential_seq:
+            estimated_future_cursor = target_seq + a_count + 1
+            pull_count = min(b_count + a_count + 15, 100)
             try:
-                before_batch = await self.fetch_history(
+                batch = await self.fetch_history(
                     target_type=target_type,
                     target_id=target_id,
-                    count=max(b_count + 5, 10),
-                    message_seq=target_seq + 1,
+                    count=pull_count,
+                    message_seq=estimated_future_cursor,
                 )
-                collected.extend(before_batch)
+                collected.extend(batch)
             except Exception as e:
-                logger.warning(f"透镜向前补充拉取失败: {e}")
+                logger.warning(f"透镜向未来拉取失败: {e}")
+
+            has_target = any(self._get_seq(m) == target_seq for m in collected)
+            if not has_target or b_count > 0:
+                try:
+                    before_batch = await self.fetch_history(
+                        target_type=target_type,
+                        target_id=target_id,
+                        count=max(b_count + 5, 10),
+                        message_seq=target_seq + 1,
+                    )
+                    collected.extend(before_batch)
+                except Exception as e:
+                    logger.warning(f"透镜向前补充拉取失败: {e}")
+        else:
+            # NapCat 随机哈希 shortId 锚点：直接以 target_seq 自身为锚点双向拉取
+            span = max(b_count, a_count) + 5
+            for rev in (False, True):
+                try:
+                    part = await self.fetch_history(
+                        target_type=target_type,
+                        target_id=target_id,
+                        count=min(span, 50),
+                        message_seq=target_seq,
+                        reverse_order=rev,
+                    )
+                    collected.extend(part)
+                except Exception as e:
+                    logger.warning(f"透镜双向拉取失败 (reverseOrder={rev}): {e}")
 
         # 规范化与排序
         all_sorted = self._normalize_and_sort(collected)

@@ -1,5 +1,5 @@
 name: astrbot_plugin_qq_search
-display_name: QQ 聊天记录原生搜索与透镜
+display_name: "翻旧账专家"
 desc: >-
   基于 OneBot 11 与 NapCat 协议的零存储 NTQQ 原生聊天记录检索与上下文透镜多模态插件。
   直连 NapCat 内存级消息流，提供无关键词自适应时间线、多维度关键词深度溯源、以指定消息为锚点的上下文透镜展开 (open_qq_context)；

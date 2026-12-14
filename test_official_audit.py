@@ -220,7 +220,7 @@ class OfficialAuditTestSuite(unittest.IsolatedAsyncioTestCase):
         self.assertIn("2973338092", default_cfg["admins_id"])
         self.assertEqual(default_cfg["default_count"], 50)
         self.assertEqual(default_cfg["max_context_expand"], 10)
-        self.assertEqual(default_cfg["max_search_depth"], 500)
+        self.assertEqual(default_cfg["max_search_depth"], 3000)
         self.assertEqual(default_cfg["max_find_images_limit"], 5)
         self.assertTrue(default_cfg["auto_sync_minimal_draw"])
         self.assertTrue(default_cfg["enable_command"])

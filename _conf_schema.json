@@ -27,13 +27,13 @@
     "maximum": 20
   },
   "max_search_depth": {
-    "title": "有关键词时最大向上追溯深度",
-    "description": "有关键词时最大向上追溯深度",
+    "title": "有关键词/时间范围时最大向上追溯深度",
+    "description": "有关键词/时间范围时最大向上追溯深度",
     "type": "int",
-    "default": 500,
-    "hint": "当指定关键词检索时，向上翻页拉取历史记录的最大消息条数 (50~2000)",
+    "default": 3000,
+    "hint": "向上翻页/内核扫描历史记录的最大消息条数 (50~20000，默认 3000 以支持数周追溯)",
     "minimum": 50,
-    "maximum": 2000
+    "maximum": 20000
   },
   "max_find_images_limit": {
     "title": "单次搜图最大回显限制",
