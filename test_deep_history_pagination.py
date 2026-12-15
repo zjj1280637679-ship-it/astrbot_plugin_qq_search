@@ -160,6 +160,36 @@ class TestDeepHistoryPagination(unittest.TestCase):
         self.assertEqual([m["raw_message"] for m in ctx_msgs], ["前一条", "中心句", "后一条"])
         self.assertEqual([c["reverseOrder"] for c in fallback_calls], [False, True])
 
+    def test_04_64bit_ntqq_seq_preserves_exact_string_precision(self) -> None:
+        """64 位 19 位 NTQQ 序号 (> 2^53-1) 在传给 Node/NapCat 时必须保持精确字符串，杜绝 float64 尾数归零。"""
+        now = int(datetime.datetime.now().timestamp())
+        seq64 = "7000000000000000303"
+        seen_deep = []
+        seen_fallback = []
+
+        async def mock_caller(action: str, params: dict):
+            if action == "deep_msg_context":
+                seen_deep.append(params)
+                raise RuntimeError("not installed")
+            if action == "get_friend_msg_history":
+                seen_fallback.append(params)
+                return {"messages": [
+                    {"message_id": int(seq64), "message_seq": int(seq64), "time": now, "user_id": 10001, "sender": {"user_id": 10001}, "raw_message": "精准锚点"},
+                ]}
+            raise RuntimeError(f"unexpected {action}")
+
+        engine = QQHistoryEngine(api_caller=mock_caller)
+        ctx_msgs = asyncio.run(
+            engine.open_context("friend", 10001, message_seq=seq64, before=2, after=2)
+        )
+        self.assertEqual(len(seen_deep), 1)
+        self.assertEqual(seen_deep[0]["message_id"], seq64)
+        self.assertIsInstance(seen_deep[0]["message_id"], str)
+        self.assertTrue(seen_fallback)
+        self.assertEqual(seen_fallback[0]["message_seq"], seq64)
+        self.assertIsInstance(seen_fallback[0]["message_seq"], str)
+        self.assertEqual([m["raw_message"] for m in ctx_msgs], ["精准锚点"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

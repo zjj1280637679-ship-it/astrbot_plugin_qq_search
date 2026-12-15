@@ -579,11 +579,19 @@ class QQHistoryEngine:
     # 单批次正本数据拉取 (fetch_group_history / fetch_friend_history)
     # -----------------------------------------------------------------
 
+    @staticmethod
+    def _wire_seq_value(seq: Union[int, str]) -> Union[int, str]:
+        """超过 JS Number.MAX_SAFE_INTEGER (2^53-1) 的 64 位 NTQQ ID 必须以字符串传给 Node/NapCat，防止 JSON.parse 浮点截断。"""
+        iv = int(str(seq).strip())
+        if abs(iv) > 9_007_199_254_740_991:
+            return str(iv)
+        return iv
+
     async def fetch_group_history(
         self,
         group_id: Union[int, str],
         count: int = 50,
-        message_seq: Optional[int] = None,
+        message_seq: Optional[Union[int, str]] = None,
         reverse_order: Optional[bool] = None,
         disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
@@ -601,7 +609,7 @@ class QQHistoryEngine:
             "count": max(1, min(int(count), 100)),
         }
         if message_seq is not None:
-            params["message_seq"] = int(message_seq)
+            params["message_seq"] = self._wire_seq_value(message_seq)
         if reverse_order is not None:
             params["reverseOrder"] = bool(reverse_order)
         if disable_get_url is not None:
@@ -614,7 +622,7 @@ class QQHistoryEngine:
         self,
         user_id: Union[int, str],
         count: int = 50,
-        message_seq: Optional[int] = None,
+        message_seq: Optional[Union[int, str]] = None,
         reverse_order: Optional[bool] = None,
         disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
@@ -632,7 +640,7 @@ class QQHistoryEngine:
             "count": max(1, min(int(count), 100)),
         }
         if message_seq is not None:
-            params["message_seq"] = int(message_seq)
+            params["message_seq"] = self._wire_seq_value(message_seq)
         if reverse_order is not None:
             params["reverseOrder"] = bool(reverse_order)
         if disable_get_url is not None:
@@ -646,7 +654,7 @@ class QQHistoryEngine:
         target_type: str,
         target_id: Union[int, str],
         count: int = 50,
-        message_seq: Optional[int] = None,
+        message_seq: Optional[Union[int, str]] = None,
         reverse_order: Optional[bool] = None,
         disable_get_url: Optional[bool] = None,
     ) -> List[dict]:
@@ -1328,14 +1336,14 @@ class QQHistoryEngine:
         """
         b_count = max(0, min(int(before), 20))
         a_count = max(0, min(int(after), 20))
-        target_seq = int(message_seq)
+        target_seq = int(str(message_seq).strip())
 
         # 1. 优先走 NapCat 深度桥接插件的 `deep_msg_context`（基于真实 NTQQ msgId / real_seq 精准双向展开，绝不对随机 hash 做加减法！）
         t = target_type.lower()
         is_group = t in ("group", "group_message")
         deep_params: Dict[str, Any] = {
             "chat_type": "group" if is_group else "private",
-            "message_id": target_seq,
+            "message_id": self._wire_seq_value(target_seq),
             "before": b_count,
             "after": a_count,
         }

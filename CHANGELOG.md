@@ -4,6 +4,14 @@
 
 ---
 
+## [1.2.2] - 2026-12-15
+
+### 🐛 64 位 NTQQ 消息序号精度丢失修复
+- **彻底修复 `open_qq_context` 19 位 NTQQ `message_seq` 精度截断**：将工具参数 Schema 从 `number` 升级为 `string`（向下兼容纯数字、`nt:...`、`[seq:...]` 与整数输入），杜绝大整数经 JSON 浮点转换后尾数归零。
+- **Node/NapCat 线缆侧双端防截断**：`search_engine.py` 在向 OneBot / `deep_msg_context` 传递超过 JS `Number.MAX_SAFE_INTEGER` ($2^{53}-1$) 的 64 位序号时自动序列化为精确字符串，防止 NapCat V8 `JSON.parse` 二次舍入。
+
+---
+
 ## [1.2.1] - 2026-12-12
 
 ### 🐛 AstrBot v4.30+ 官方启动器环境适配
